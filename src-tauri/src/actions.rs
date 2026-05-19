@@ -44,9 +44,18 @@ pub trait ShortcutAction: Send + Sync {
     fn stop(&self, app: &AppHandle, binding_id: &str, shortcut_str: &str);
 }
 
-// Transcribe Action
-struct TranscribeAction {
-    post_process: bool,
+/// What a recording action does with the transcript once it is produced.
+#[derive(Clone, Copy)]
+enum RecordingMode {
+    /// Post-process (optionally) and paste the text into the focused field.
+    Transcribe { post_process: bool },
+    /// Pipe the raw transcript to the user's `hooks/command` script.
+    Command,
+}
+
+// Recording Action — records, transcribes, then either pastes or runs the hook.
+struct RecordingAction {
+    mode: RecordingMode,
 }
 
 /// Field name for structured output JSON schema
@@ -386,115 +395,119 @@ pub(crate) async fn process_transcription_output(
     }
 }
 
-impl ShortcutAction for TranscribeAction {
-    fn start(&self, app: &AppHandle, binding_id: &str, _shortcut_str: &str) {
-        let start_time = Instant::now();
-        debug!("TranscribeAction::start called for binding: {}", binding_id);
+/// Begins recording for a recording action (shared by transcribe and command).
+/// `is_command` only affects which overlay state is shown.
+fn begin_recording(app: &AppHandle, binding_id: &str, is_command: bool) {
+    let start_time = Instant::now();
+    debug!("begin_recording called for binding: {}", binding_id);
 
-        // Load model in the background
-        let tm = app.state::<Arc<TranscriptionManager>>();
-        let rm = app.state::<Arc<AudioRecordingManager>>();
+    // Load model in the background
+    let tm = app.state::<Arc<TranscriptionManager>>();
+    let rm = app.state::<Arc<AudioRecordingManager>>();
 
-        // Load ASR model and VAD model in parallel
-        tm.initiate_model_load();
+    // Load ASR model and VAD model in parallel
+    tm.initiate_model_load();
+    let rm_clone = Arc::clone(&rm);
+    std::thread::spawn(move || {
+        if let Err(e) = rm_clone.preload_vad() {
+            debug!("VAD pre-load failed: {}", e);
+        }
+    });
+
+    let binding_id = binding_id.to_string();
+    change_tray_icon(app, TrayIconState::Recording);
+    if is_command {
+        crate::overlay::show_command_recording_overlay(app);
+    } else {
+        show_recording_overlay(app);
+    }
+
+    // Get the microphone mode to determine audio feedback timing
+    let settings = get_settings(app);
+    let is_always_on = settings.always_on_microphone;
+    debug!("Microphone mode - always_on: {}", is_always_on);
+
+    let mut recording_error: Option<String> = None;
+    if is_always_on {
+        debug!("Always-on mode: Playing audio feedback immediately");
         let rm_clone = Arc::clone(&rm);
+        let app_clone = app.clone();
         std::thread::spawn(move || {
-            if let Err(e) = rm_clone.preload_vad() {
-                debug!("VAD pre-load failed: {}", e);
-            }
+            play_feedback_sound_blocking(&app_clone, SoundType::Start);
+            rm_clone.apply_mute();
         });
 
-        let binding_id = binding_id.to_string();
-        change_tray_icon(app, TrayIconState::Recording);
-        show_recording_overlay(app);
-
-        // Get the microphone mode to determine audio feedback timing
-        let settings = get_settings(app);
-        let is_always_on = settings.always_on_microphone;
-        debug!("Microphone mode - always_on: {}", is_always_on);
-
-        let mut recording_error: Option<String> = None;
-        if is_always_on {
-            // Always-on mode: Play audio feedback immediately, then apply mute after sound finishes
-            debug!("Always-on mode: Playing audio feedback immediately");
-            let rm_clone = Arc::clone(&rm);
-            let app_clone = app.clone();
-            // The blocking helper exits immediately if audio feedback is disabled,
-            // so we can always reuse this thread to ensure mute happens right after playback.
-            std::thread::spawn(move || {
-                play_feedback_sound_blocking(&app_clone, SoundType::Start);
-                rm_clone.apply_mute();
-            });
-
-            if let Err(e) = rm.try_start_recording(&binding_id) {
-                debug!("Recording failed: {}", e);
+        if let Err(e) = rm.try_start_recording(&binding_id) {
+            debug!("Recording failed: {}", e);
+            recording_error = Some(e);
+        }
+    } else {
+        debug!("On-demand mode: Starting recording first, then audio feedback");
+        let recording_start_time = Instant::now();
+        match rm.try_start_recording(&binding_id) {
+            Ok(()) => {
+                debug!("Recording started in {:?}", recording_start_time.elapsed());
+                let app_clone = app.clone();
+                let rm_clone = Arc::clone(&rm);
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    debug!("Handling delayed audio feedback/mute sequence");
+                    play_feedback_sound_blocking(&app_clone, SoundType::Start);
+                    rm_clone.apply_mute();
+                });
+            }
+            Err(e) => {
+                debug!("Failed to start recording: {}", e);
                 recording_error = Some(e);
             }
-        } else {
-            // On-demand mode: Start recording first, then play audio feedback, then apply mute
-            // This allows the microphone to be activated before playing the sound
-            debug!("On-demand mode: Starting recording first, then audio feedback");
-            let recording_start_time = Instant::now();
-            match rm.try_start_recording(&binding_id) {
-                Ok(()) => {
-                    debug!("Recording started in {:?}", recording_start_time.elapsed());
-                    // Small delay to ensure microphone stream is active
-                    let app_clone = app.clone();
-                    let rm_clone = Arc::clone(&rm);
-                    std::thread::spawn(move || {
-                        std::thread::sleep(std::time::Duration::from_millis(100));
-                        debug!("Handling delayed audio feedback/mute sequence");
-                        // Helper handles disabled audio feedback by returning early, so we reuse it
-                        // to keep mute sequencing consistent in every mode.
-                        play_feedback_sound_blocking(&app_clone, SoundType::Start);
-                        rm_clone.apply_mute();
-                    });
-                }
-                Err(e) => {
-                    debug!("Failed to start recording: {}", e);
-                    recording_error = Some(e);
-                }
-            }
         }
+    }
 
-        if recording_error.is_none() {
-            // Dynamically register the cancel shortcut in a separate task to avoid deadlock
-            shortcut::register_cancel_shortcut(app);
-        } else {
-            // Starting failed (for example due to blocked microphone permissions).
-            // Revert UI state so we don't stay stuck in the recording overlay.
-            utils::hide_recording_overlay(app);
-            change_tray_icon(app, TrayIconState::Idle);
-            if let Some(err) = recording_error {
-                let error_type = if is_microphone_access_denied(&err) {
-                    "microphone_permission_denied"
-                } else if is_no_input_device_error(&err) {
-                    "no_input_device"
-                } else {
-                    "unknown"
-                };
-                let _ = app.emit(
-                    "recording-error",
-                    RecordingErrorEvent {
-                        error_type: error_type.to_string(),
-                        detail: Some(err),
-                    },
-                );
-            }
+    if recording_error.is_none() {
+        shortcut::register_cancel_shortcut(app);
+    } else {
+        utils::hide_recording_overlay(app);
+        change_tray_icon(app, TrayIconState::Idle);
+        if let Some(err) = recording_error {
+            let error_type = if is_microphone_access_denied(&err) {
+                "microphone_permission_denied"
+            } else if is_no_input_device_error(&err) {
+                "no_input_device"
+            } else {
+                "unknown"
+            };
+            let _ = app.emit(
+                "recording-error",
+                RecordingErrorEvent {
+                    error_type: error_type.to_string(),
+                    detail: Some(err),
+                },
+            );
         }
+    }
 
-        debug!(
-            "TranscribeAction::start completed in {:?}",
-            start_time.elapsed()
-        );
+    debug!("begin_recording completed in {:?}", start_time.elapsed());
+}
+
+impl ShortcutAction for RecordingAction {
+    fn start(&self, app: &AppHandle, binding_id: &str, _shortcut_str: &str) {
+        // Command mode is single-flight: if a hook is still running, just show
+        // the busy overlay and do not start a new recording.
+        if matches!(self.mode, RecordingMode::Command)
+            && crate::command_hook::is_command_running()
+        {
+            debug!("Command hook already running; ignoring command shortcut");
+            crate::overlay::show_command_running_overlay(app);
+            return;
+        }
+        begin_recording(app, binding_id, matches!(self.mode, RecordingMode::Command));
     }
 
     fn stop(&self, app: &AppHandle, binding_id: &str, _shortcut_str: &str) {
-        // Unregister the cancel shortcut when transcription stops
         shortcut::unregister_cancel_shortcut(app);
 
         let stop_time = Instant::now();
-        debug!("TranscribeAction::stop called for binding: {}", binding_id);
+        debug!("RecordingAction::stop called for binding: {}", binding_id);
 
         let ah = app.clone();
         let rm = Arc::clone(&app.state::<Arc<AudioRecordingManager>>());
@@ -504,21 +517,18 @@ impl ShortcutAction for TranscribeAction {
         change_tray_icon(app, TrayIconState::Transcribing);
         show_transcribing_overlay(app);
 
-        // Unmute before playing audio feedback so the stop sound is audible
         rm.remove_mute();
-
-        // Play audio feedback for recording stop
         play_feedback_sound(app, SoundType::Stop);
 
-        let binding_id = binding_id.to_string(); // Clone binding_id for the async task
-        let post_process = self.post_process;
+        let binding_id = binding_id.to_string();
+        let mode = self.mode;
 
         tauri::async_runtime::spawn(async move {
             let _guard = FinishGuard(ah.clone());
-            debug!(
-                "Starting async transcription task for binding: {}",
-                binding_id
-            );
+            debug!("Starting async transcription task for binding: {}", binding_id);
+
+            // Whether to record this run as post-processed in history.
+            let post_process = matches!(mode, RecordingMode::Transcribe { post_process: true });
 
             let stop_recording_time = Instant::now();
             if let Some(samples) = rm.stop_recording(&binding_id) {
@@ -533,7 +543,6 @@ impl ShortcutAction for TranscribeAction {
                     utils::hide_recording_overlay(&ah);
                     change_tray_icon(&ah, TrayIconState::Idle);
                 } else {
-                    // Save WAV concurrently with transcription
                     let sample_count = samples.len();
                     let file_name = format!("handy-{}.wav", chrono::Utc::now().timestamp());
                     let wav_path = hm.recordings_dir().join(&file_name);
@@ -543,11 +552,9 @@ impl ShortcutAction for TranscribeAction {
                         crate::audio_toolkit::save_wav_file(&wav_path, &samples_for_wav)
                     });
 
-                    // Transcribe concurrently with WAV save
                     let transcription_time = Instant::now();
                     let transcription_result = tm.transcribe(samples);
 
-                    // Await WAV save and verify
                     let wav_saved = match wav_handle.await {
                         Ok(Ok(())) => {
                             match crate::audio_toolkit::verify_wav_file(
@@ -579,57 +586,83 @@ impl ShortcutAction for TranscribeAction {
                                 transcription
                             );
 
-                            if post_process {
-                                show_processing_overlay(&ah);
-                            }
-                            let processed =
-                                process_transcription_output(&ah, &transcription, post_process)
-                                    .await;
-
-                            // Save to history if WAV was saved
-                            if wav_saved {
-                                if let Err(err) = hm.save_entry(
-                                    file_name,
-                                    transcription,
-                                    post_process,
-                                    processed.post_processed_text.clone(),
-                                    processed.post_process_prompt.clone(),
-                                ) {
-                                    error!("Failed to save history entry: {}", err);
+                            if let RecordingMode::Command = mode {
+                                // Command mode: save the raw transcript to
+                                // history, then hand off to the hook. The hook
+                                // owns the overlay (command-running) from here.
+                                if wav_saved {
+                                    if let Err(err) = hm.save_entry(
+                                        file_name,
+                                        transcription.clone(),
+                                        false,
+                                        None,
+                                        None,
+                                    ) {
+                                        error!("Failed to save history entry: {}", err);
+                                    }
                                 }
-                            }
 
-                            if processed.final_text.is_empty() {
-                                utils::hide_recording_overlay(&ah);
+                                if transcription.trim().is_empty() {
+                                    debug!("Command mode: empty transcript, not running hook");
+                                    utils::hide_recording_overlay(&ah);
+                                } else {
+                                    crate::command_hook::run_command_hook(&ah, transcription);
+                                }
                                 change_tray_icon(&ah, TrayIconState::Idle);
                             } else {
-                                let ah_clone = ah.clone();
-                                let paste_time = Instant::now();
-                                let final_text = processed.final_text;
-                                ah.run_on_main_thread(move || {
-                                    match utils::paste(final_text, ah_clone.clone()) {
-                                        Ok(()) => debug!(
-                                            "Text pasted successfully in {:?}",
-                                            paste_time.elapsed()
-                                        ),
-                                        Err(e) => {
-                                            error!("Failed to paste transcription: {}", e);
-                                            let _ = ah_clone.emit("paste-error", ());
-                                        }
+                                if post_process {
+                                    show_processing_overlay(&ah);
+                                }
+                                let processed = process_transcription_output(
+                                    &ah,
+                                    &transcription,
+                                    post_process,
+                                )
+                                .await;
+
+                                if wav_saved {
+                                    if let Err(err) = hm.save_entry(
+                                        file_name,
+                                        transcription,
+                                        post_process,
+                                        processed.post_processed_text.clone(),
+                                        processed.post_process_prompt.clone(),
+                                    ) {
+                                        error!("Failed to save history entry: {}", err);
                                     }
-                                    utils::hide_recording_overlay(&ah_clone);
-                                    change_tray_icon(&ah_clone, TrayIconState::Idle);
-                                })
-                                .unwrap_or_else(|e| {
-                                    error!("Failed to run paste on main thread: {:?}", e);
+                                }
+
+                                if processed.final_text.is_empty() {
                                     utils::hide_recording_overlay(&ah);
                                     change_tray_icon(&ah, TrayIconState::Idle);
-                                });
+                                } else {
+                                    let ah_clone = ah.clone();
+                                    let paste_time = Instant::now();
+                                    let final_text = processed.final_text;
+                                    ah.run_on_main_thread(move || {
+                                        match utils::paste(final_text, ah_clone.clone()) {
+                                            Ok(()) => debug!(
+                                                "Text pasted successfully in {:?}",
+                                                paste_time.elapsed()
+                                            ),
+                                            Err(e) => {
+                                                error!("Failed to paste transcription: {}", e);
+                                                let _ = ah_clone.emit("paste-error", ());
+                                            }
+                                        }
+                                        utils::hide_recording_overlay(&ah_clone);
+                                        change_tray_icon(&ah_clone, TrayIconState::Idle);
+                                    })
+                                    .unwrap_or_else(|e| {
+                                        error!("Failed to run paste on main thread: {:?}", e);
+                                        utils::hide_recording_overlay(&ah);
+                                        change_tray_icon(&ah, TrayIconState::Idle);
+                                    });
+                                }
                             }
                         }
                         Err(err) => {
                             debug!("Global Shortcut Transcription error: {}", err);
-                            // Save entry with empty text so user can retry
                             if wav_saved {
                                 if let Err(save_err) = hm.save_entry(
                                     file_name,
@@ -653,10 +686,7 @@ impl ShortcutAction for TranscribeAction {
             }
         });
 
-        debug!(
-            "TranscribeAction::stop completed in {:?}",
-            stop_time.elapsed()
-        );
+        debug!("RecordingAction::stop completed in {:?}", stop_time.elapsed());
     }
 }
 
@@ -701,13 +731,23 @@ pub static ACTION_MAP: Lazy<HashMap<String, Arc<dyn ShortcutAction>>> = Lazy::ne
     let mut map = HashMap::new();
     map.insert(
         "transcribe".to_string(),
-        Arc::new(TranscribeAction {
-            post_process: false,
+        Arc::new(RecordingAction {
+            mode: RecordingMode::Transcribe {
+                post_process: false,
+            },
         }) as Arc<dyn ShortcutAction>,
     );
     map.insert(
         "transcribe_with_post_process".to_string(),
-        Arc::new(TranscribeAction { post_process: true }) as Arc<dyn ShortcutAction>,
+        Arc::new(RecordingAction {
+            mode: RecordingMode::Transcribe { post_process: true },
+        }) as Arc<dyn ShortcutAction>,
+    );
+    map.insert(
+        "command".to_string(),
+        Arc::new(RecordingAction {
+            mode: RecordingMode::Command,
+        }) as Arc<dyn ShortcutAction>,
     );
     map.insert(
         "cancel".to_string(),
