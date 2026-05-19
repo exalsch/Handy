@@ -5,6 +5,7 @@ mod audio_feedback;
 pub mod audio_toolkit;
 pub mod cli;
 mod clipboard;
+mod command_hook;
 mod commands;
 mod helpers;
 mod input;
