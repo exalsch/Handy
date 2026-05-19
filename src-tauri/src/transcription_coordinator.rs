@@ -37,8 +37,10 @@ pub struct TranscriptionCoordinator {
     tx: Sender<Command>,
 }
 
-pub fn is_transcribe_binding(id: &str) -> bool {
-    id == "transcribe" || id == "transcribe_with_post_process"
+/// True for bindings whose lifecycle (record → stop → process) is owned by the
+/// coordinator: the two transcribe bindings and the command binding.
+pub fn is_recording_binding(id: &str) -> bool {
+    id == "transcribe" || id == "transcribe_with_post_process" || id == "command"
 }
 
 impl TranscriptionCoordinator {
