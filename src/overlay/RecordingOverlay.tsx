@@ -11,7 +11,12 @@ import { commands } from "@/bindings";
 import i18n, { syncLanguageFromSettings } from "@/i18n";
 import { getLanguageDirection } from "@/lib/utils/rtl";
 
-type OverlayState = "recording" | "transcribing" | "processing";
+type OverlayState =
+  | "recording"
+  | "transcribing"
+  | "processing"
+  | "command-recording"
+  | "command-running";
 
 const RecordingOverlay: React.FC = () => {
   const { t } = useTranslation();
@@ -62,8 +67,11 @@ const RecordingOverlay: React.FC = () => {
     setupEventListeners();
   }, []);
 
+  const isRecordingState =
+    state === "recording" || state === "command-recording";
+
   const getIcon = () => {
-    if (state === "recording") {
+    if (isRecordingState) {
       return <MicrophoneIcon />;
     } else {
       return <TranscriptionIcon />;
@@ -73,21 +81,25 @@ const RecordingOverlay: React.FC = () => {
   return (
     <div
       dir={direction}
-      className={`recording-overlay ${isVisible ? "fade-in" : ""}`}
+      className={`recording-overlay ${isVisible ? "fade-in" : ""} ${
+        state === "command-recording" || state === "command-running"
+          ? "command-mode"
+          : ""
+      }`}
     >
       <div className="overlay-left">{getIcon()}</div>
 
       <div className="overlay-middle">
-        {state === "recording" && (
+        {isRecordingState && (
           <div className="bars-container">
             {levels.map((v, i) => (
               <div
                 key={i}
                 className="bar"
                 style={{
-                  height: `${Math.min(20, 4 + Math.pow(v, 0.7) * 16)}px`, // Cap at 20px max height
+                  height: `${Math.min(20, 4 + Math.pow(v, 0.7) * 16)}px`,
                   transition: "height 60ms ease-out, opacity 120ms ease-out",
-                  opacity: Math.max(0.2, v * 1.7), // Minimum opacity for visibility
+                  opacity: Math.max(0.2, v * 1.7),
                 }}
               />
             ))}
@@ -99,10 +111,15 @@ const RecordingOverlay: React.FC = () => {
         {state === "processing" && (
           <div className="transcribing-text">{t("overlay.processing")}</div>
         )}
+        {state === "command-running" && (
+          <div className="transcribing-text">
+            {t("overlay.commandRunning")}
+          </div>
+        )}
       </div>
 
       <div className="overlay-right">
-        {state === "recording" && (
+        {isRecordingState && (
           <div
             className="cancel-button"
             onClick={() => {

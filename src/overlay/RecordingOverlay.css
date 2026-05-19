@@ -93,3 +93,9 @@
 .cancel-button:active {
   transform: scale(0.95);
 }
+
+/* Command mode: tint the overlay so the user knows speech will be sent to
+   the command hook instead of typed. */
+.recording-overlay.command-mode {
+  box-shadow: inset 0 0 0 1.5px rgba(120, 170, 255, 0.9);
+}
