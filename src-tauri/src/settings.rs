@@ -328,6 +328,8 @@ pub struct AppSettings {
     #[serde(default = "default_settings_schema_version")]
     pub settings_schema_version: u32,
     pub bindings: HashMap<String, ShortcutBinding>,
+    #[serde(default = "default_command_hook_timeout_secs")]
+    pub command_hook_timeout_secs: u64,
     pub push_to_talk: bool,
     pub audio_feedback: bool,
     #[serde(default = "default_audio_feedback_volume")]
@@ -515,6 +517,10 @@ fn default_word_correction_threshold() -> f64 {
 
 fn default_paste_delay_ms() -> u64 {
     60
+}
+
+fn default_command_hook_timeout_secs() -> u64 {
+    120
 }
 
 fn default_auto_submit() -> bool {
@@ -798,10 +804,32 @@ pub fn get_default_settings() -> AppSettings {
         },
     );
 
+    #[cfg(target_os = "windows")]
+    let default_command_shortcut = "ctrl+alt+space";
+    #[cfg(target_os = "macos")]
+    let default_command_shortcut = "option+ctrl+space";
+    #[cfg(target_os = "linux")]
+    let default_command_shortcut = "ctrl+alt+space";
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    let default_command_shortcut = "alt+ctrl+space";
+
+    bindings.insert(
+        "command".to_string(),
+        ShortcutBinding {
+            id: "command".to_string(),
+            name: "Command".to_string(),
+            description: "Sends your speech to the hooks/command script instead of typing it."
+                .to_string(),
+            default_binding: default_command_shortcut.to_string(),
+            current_binding: default_command_shortcut.to_string(),
+        },
+    );
+
     AppSettings {
         settings_schema_version: default_settings_schema_version(),
         bindings,
         push_to_talk: true,
+        command_hook_timeout_secs: default_command_hook_timeout_secs(),
         audio_feedback: false,
         audio_feedback_volume: default_audio_feedback_volume(),
         sound_theme: default_sound_theme(),
