@@ -354,6 +354,16 @@ pub fn show_processing_overlay(app_handle: &AppHandle) {
     show_overlay_state(app_handle, "processing");
 }
 
+/// Shows the overlay in the command-mode recording state
+pub fn show_command_recording_overlay(app_handle: &AppHandle) {
+    show_overlay_state(app_handle, "command-recording");
+}
+
+/// Shows the overlay in the command-running (busy) state
+pub fn show_command_running_overlay(app_handle: &AppHandle) {
+    show_overlay_state(app_handle, "command-running");
+}
+
 /// Updates the overlay window position based on current settings
 pub fn update_overlay_position(app_handle: &AppHandle) {
     if let Some(overlay_window) = app_handle.get_webview_window("recording_overlay") {
