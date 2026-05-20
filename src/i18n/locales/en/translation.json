@@ -169,6 +169,10 @@
             "name": "Transcribe Shortcut",
             "description": "The keyboard shortcut to record and transcribe your voice."
           },
+          "command": {
+            "name": "Command Shortcut",
+            "description": "The keyboard shortcut for command mode — sends your speech to the hooks/command script instead of typing it."
+          },
           "cancel": {
             "name": "Cancel Shortcut",
             "description": "The keyboard shortcut to cancel the current recording."
