@@ -12,11 +12,20 @@ import type {
 import i18n, { syncLanguageFromSettings } from "@/i18n";
 import { getLanguageDirection } from "@/lib/utils/rtl";
 
+<<<<<<< HEAD
 type OverlayState = "recording" | "streaming" | "transcribing" | "processing";
 
 // Number of reactive bars in the waveform (the simple, smoothed style shared by
 // every overlay form). Mic levels arrive as 16 FFT buckets; we take the first N.
 const WAVE_BARS = 9;
+=======
+type OverlayState =
+  | "recording"
+  | "transcribing"
+  | "processing"
+  | "command-recording"
+  | "command-running";
+>>>>>>> 7f27d15 (feat(overlay): render command-mode states in the frontend)
 
 const RecordingOverlay: React.FC = () => {
   const { t } = useTranslation();
@@ -116,6 +125,7 @@ const RecordingOverlay: React.FC = () => {
     setupEventListeners();
   }, []);
 
+<<<<<<< HEAD
   // Elapsed timer while the Live overlay is visible.
   useEffect(() => {
     if (state !== "streaming" || !isVisible) return;
@@ -144,6 +154,17 @@ const RecordingOverlay: React.FC = () => {
     const el = capRef.current;
     if (!el) return;
     pinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 16;
+=======
+  const isRecordingState =
+    state === "recording" || state === "command-recording";
+
+  const getIcon = () => {
+    if (isRecordingState) {
+      return <MicrophoneIcon />;
+    } else {
+      return <TranscriptionIcon />;
+    }
+>>>>>>> 7f27d15 (feat(overlay): render command-mode states in the frontend)
   };
 
   const fmtTime = (s: number) =>
@@ -271,12 +292,63 @@ const RecordingOverlay: React.FC = () => {
   return (
     <div
       dir={direction}
+<<<<<<< HEAD
       className={`ov-stage ${position} ov-fade ${isVisible ? "show" : ""}`}
     >
       <div
         className={`scard compact ${working && isVisible ? "cworking" : ""}`}
       >
         {working ? workingRow(workLabel, true) : listeningRow(false, true)}
+=======
+      className={`recording-overlay ${isVisible ? "fade-in" : ""} ${
+        state === "command-recording" || state === "command-running"
+          ? "command-mode"
+          : ""
+      }`}
+    >
+      <div className="overlay-left">{getIcon()}</div>
+
+      <div className="overlay-middle">
+        {isRecordingState && (
+          <div className="bars-container">
+            {levels.map((v, i) => (
+              <div
+                key={i}
+                className="bar"
+                style={{
+                  height: `${Math.min(20, 4 + Math.pow(v, 0.7) * 16)}px`,
+                  transition: "height 60ms ease-out, opacity 120ms ease-out",
+                  opacity: Math.max(0.2, v * 1.7),
+                }}
+              />
+            ))}
+          </div>
+        )}
+        {state === "transcribing" && (
+          <div className="transcribing-text">{t("overlay.transcribing")}</div>
+        )}
+        {state === "processing" && (
+          <div className="transcribing-text">{t("overlay.processing")}</div>
+        )}
+        {state === "command-running" && (
+          <div className="transcribing-text">
+            {t("overlay.commandRunning")}
+          </div>
+        )}
+      </div>
+
+      <div className="overlay-right">
+        {isRecordingState && (
+          <div
+            className="cancel-button"
+            onClick={() => {
+              commands.cancelOperation();
+            }}
+          >
+            <CancelIcon />
+          </div>
+        )}
+>>>>>>> 7f27d15 (feat(overlay): render command-mode states in the frontend)
       </div>
     </div>
   );

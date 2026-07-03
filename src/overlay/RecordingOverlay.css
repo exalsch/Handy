@@ -342,6 +342,7 @@
   transform: scale(0.95);
 }
 
+<<<<<<< HEAD
 /* working state (transcribing / polishing) — spinner + label */
 .sspinner {
   width: 13px;
@@ -366,4 +367,10 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+=======
+/* Command mode: tint the overlay so the user knows speech will be sent to
+   the command hook instead of typed. */
+.recording-overlay.command-mode {
+  box-shadow: inset 0 0 0 1.5px rgba(120, 170, 255, 0.9);
+>>>>>>> 7f27d15 (feat(overlay): render command-mode states in the frontend)
 }
