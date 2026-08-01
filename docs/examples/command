@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Handy command-mode hook (macOS / Linux).
+#
+# Install: copy this file to the hooks directory and make it executable:
+#   macOS:  ~/Library/Application Support/com.pais.handy/hooks/command
+#   Linux:  ~/.local/share/com.pais.handy/hooks/command
+#   chmod +x .../hooks/command
+#
+# Handy pipes the spoken transcript on stdin and ignores stdout.
+
+transcript="$(cat)"
+[ -z "$transcript" ] && exit 0
+
+# Example: forward to an AI agent and announce the reply.
+reply="$(printf '%s' "$transcript" | claude -p 2>/dev/null)"
+[ -n "$reply" ] && printf '%s' "$reply" | (command -v say >/dev/null && say || cat)
+exit 0

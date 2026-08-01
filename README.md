@@ -111,6 +111,26 @@ handy --start-hidden --no-tray
 > /Applications/Handy.app/Contents/MacOS/Handy --toggle-transcription
 > ```
 
+### Command mode
+
+Command mode is a second shortcut (default `Ctrl+Alt+Space`, configurable in
+Settings) that records and transcribes speech like normal, but instead of typing
+the text it pipes the raw transcript to a script you provide. Use it to send
+speech to an AI agent, run a command, or launch apps by voice.
+
+Create an executable hook in the `hooks/` folder of Handy's app data directory:
+
+- **Windows:** `hooks\command.cmd`, `.bat`, `.ps1`, or `.exe`
+- **macOS / Linux:** `hooks/command` (with the executable bit set)
+
+Handy passes the transcript to the script on **stdin**. The script's stdout is
+**not** used — the script is responsible for all output (notifications, speech,
+launching apps, or inserting text itself). A script that produces no visible
+effect simply runs silently.
+
+If the script runs longer than `command_hook_timeout_secs` (default 120s) it is
+terminated. Example scripts: see [`docs/examples/`](docs/examples/).
+
 ## Known Issues & Current Limitations
 
 This project is actively being developed and has some [known issues](https://github.com/cjpais/Handy/issues). We believe in transparency about the current state:
