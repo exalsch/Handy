@@ -624,8 +624,7 @@ impl ShortcutAction for RecordingAction {
     fn start(&self, app: &AppHandle, binding_id: &str, _shortcut_str: &str) {
         // Command mode is single-flight: if a hook is still running, just show
         // the busy overlay and do not start a new recording.
-        if matches!(self.mode, RecordingMode::Command)
-            && crate::command_hook::is_command_running()
+        if matches!(self.mode, RecordingMode::Command) && crate::command_hook::is_command_running()
         {
             debug!("Command hook already running; ignoring command shortcut");
             crate::overlay::show_command_running_overlay(app);
@@ -669,7 +668,10 @@ impl ShortcutAction for RecordingAction {
 
         tauri::async_runtime::spawn(async move {
             let _guard = FinishGuard(ah.clone());
-            debug!("Starting async transcription task for binding: {}", binding_id);
+            debug!(
+                "Starting async transcription task for binding: {}",
+                binding_id
+            );
 
             // Whether to record this run as post-processed in history.
             let post_process = matches!(mode, RecordingMode::Transcribe { post_process: true });
@@ -901,7 +903,10 @@ impl ShortcutAction for RecordingAction {
             }
         });
 
-        debug!("RecordingAction::stop completed in {:?}", stop_time.elapsed());
+        debug!(
+            "RecordingAction::stop completed in {:?}",
+            stop_time.elapsed()
+        );
     }
 }
 
