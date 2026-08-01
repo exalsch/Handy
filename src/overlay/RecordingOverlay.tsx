@@ -12,7 +12,13 @@ import type {
 import i18n, { syncLanguageFromSettings } from "@/i18n";
 import { getLanguageDirection } from "@/lib/utils/rtl";
 
-type OverlayState = "recording" | "streaming" | "transcribing" | "processing";
+type OverlayState =
+  | "recording"
+  | "streaming"
+  | "transcribing"
+  | "processing"
+  | "command-recording"
+  | "command-running";
 
 // Number of reactive bars in the waveform (the simple, smoothed style shared by
 // every overlay form). Mic levels arrive as 16 FFT buckets; we take the first N.
@@ -262,16 +268,21 @@ const RecordingOverlay: React.FC = () => {
   // ---- Minimal overlay: exactly one row at a time — waveform (recording), or a
   // spinner + label (transcribing / processing). Never both. The pill animates its
   // width between them; the cancel button is in both rows so it stays put.
-  const working = state === "transcribing" || state === "processing";
+  const working =
+    state === "transcribing" || state === "processing" || state === "command-running";
+  const commandMode =
+    state === "command-recording" || state === "command-running";
   const workLabel =
     state === "processing"
       ? t("overlay.processing")
-      : t("overlay.transcribing");
+      : state === "command-running"
+        ? t("overlay.commandRunning")
+        : t("overlay.transcribing");
 
   return (
     <div
       dir={direction}
-      className={`ov-stage ${position} ov-fade ${isVisible ? "show" : ""}`}
+      className={`ov-stage ${position} ov-fade ${isVisible ? "show" : ""}${commandMode ? " command-mode" : ""}`}
     >
       <div
         className={`scard compact ${working && isVisible ? "cworking" : ""}`}

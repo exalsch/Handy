@@ -367,3 +367,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Command mode: tint the card border so the user knows speech will be sent to
+   the command hook instead of typed. */
+.ov-stage.command-mode .scard {
+  border-color: rgba(120, 170, 255, 0.9);
+}
